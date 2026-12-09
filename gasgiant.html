@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gas Giant</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:"Segoe UI",system-ui,sans-serif;}
+  canvas{display:block;}
+  #ui{position:fixed;top:14px;left:14px;z-index:10;color:#e8eef5;background:rgba(8,10,16,.7);
+      border:1px solid rgba(120,150,180,.25);border-radius:10px;padding:10px 14px;user-select:none;}
+  #ui h1{margin:0;font-size:14px;letter-spacing:2px;color:#f0c860;font-weight:600;}
+  #ui p{margin:4px 0 0;font-size:11px;color:#9fb2c8;}
+  #ui button{margin-top:8px;background:#1d2733;color:#dfe8f2;border:1px solid rgba(140,170,200,.35);
+        border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;}
+  #ui button + button{margin-left:6px;}
+  #ui button.on{background:#3d5a3d;border-color:#7fbf7f;}
+  #timeRow{display:flex;align-items:center;gap:8px;margin-top:8px;}
+  #timeSlider{flex:1;min-width:150px;accent-color:#f0c860;}
+  #timeLbl{font-size:11px;color:#9fb2c8;min-width:36px;text-align:right;}
+  #hint{position:fixed;bottom:10px;right:14px;z-index:10;color:#8fa2b8;font-size:11px;
+        background:rgba(8,10,16,.55);padding:6px 10px;border-radius:8px;}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="ui"><h1>GAS GIANT</h1><p>banded storm world · differential rotation · great spot</p>
+  <button id="rotBtn">Pause rotation</button>
+  <button id="camBtn">Pause camera</button>
+  <div id="timeRow"><input id="timeSlider" type="range" min="0.1" max="2" step="0.05" value="0.5"><span id="timeLbl">0.50×</span></div></div>
+<div id="hint">drag = orbit · scroll = zoom</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+window.addEventListener('error', e => { document.title = 'GAS GIANT ERROR: ' + (e.message || 'unknown'); });
+window.addEventListener('unhandledrejection', e => {
+  document.title = 'GAS GIANT ERROR: ' + (e.reason && e.reason.message ? e.reason.message : 'module load');
+});
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.95;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 200);
+camera.position.set(0, 0.9, 3.1);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 1.6;
+controls.maxDistance = 12;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.3;
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// stars
+{
+  const pos = new Float32Array(700 * 3);
+  for (let i = 0; i < 700; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const y = Math.random() * 2 - 1;
+    const r = Math.sqrt(1 - y * y);
+    pos[i*3] = Math.cos(a) * r * 90;
+    pos[i*3+1] = y * 90;
+    pos[i*3+2] = Math.sin(a) * r * 90;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({
+    color: 0xffffff, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0.85, depthWrite: false })));
+}
+
+// ---------------------------------------------------------------- planet shader
+const NOISE = `
+vec3 hash3(vec3 p){
+  p = vec3(dot(p, vec3(127.1, 311.7, 74.7)),
+            dot(p, vec3(269.5, 183.3, 246.1)),
+            dot(p, vec3(113.5, 271.9, 124.6)));
+  return -1.0 + 2.0 * fract(sin(p) * 43758.5453123);
+}
+float noise(vec3 p){
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(dot(hash3(i), f), dot(hash3(i + vec3(1,0,0)), f - vec3(1,0,0)), u.x),
+        mix(dot(hash3(i + vec3(0,1,0)), f - vec3(0,1,0)), dot(hash3(i + vec3(1,1,0)), f - vec3(1,1,0)), u.x), u.y),
+    mix(mix(dot(hash3(i + vec3(0,0,1)), f - vec3(0,0,1)), dot(hash3(i + vec3(1,0,1)), f - vec3(1,0,1)), u.x),
+        mix(dot(hash3(i + vec3(0,1,1)), f - vec3(0,1,1)), dot(hash3(i + vec3(1,1,1)), f - vec3(1,1,1)), u.x), u.y),
+    u.z);
+}
+float fbm(vec3 p){
+  float s = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) { s += a * noise(p); p *= 2.03; a *= 0.5; }
+  return s;
+}`;
+
+const planetMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uTime: { value: 0 },
+    uLightDir: { value: new THREE.Vector3(0.8, 0.25, 0.3).normalize() },
+    uCamObj: { value: new THREE.Vector3(0, 0, 1) },
+    uDrift: { value: 0 },
+    uJit0: { value: new THREE.Vector3() },
+    uJit1: { value: new THREE.Vector3() },
+    uJit2: { value: new THREE.Vector3() }
+  },
+  vertexShader: `
+    varying vec3 vN; varying vec3 vObj; varying vec3 vWorld;
+    void main(){
+      vObj = position;
+      vN = normalize(mat3(modelMatrix) * normal);
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWorld = wp.xyz;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }`,
+  fragmentShader: NOISE + `
+    uniform float uTime; uniform float uDrift; uniform vec3 uLightDir; uniform vec3 uCamObj;
+    uniform vec3 uJit0; uniform vec3 uJit1; uniform vec3 uJit2;
+    varying vec3 vN; varying vec3 vObj; varying vec3 vWorld;
+
+    vec3 palette(float t){
+      vec3 c = mix(vec3(0.10, 0.05, 0.20), vec3(0.06, 0.32, 0.38), smoothstep(-0.75, -0.45, t));
+      c = mix(c, vec3(0.85, 0.70, 0.42), smoothstep(-0.45, -0.18, t));
+      c = mix(c, vec3(0.78, 0.22, 0.45), smoothstep(-0.18, 0.05, t));
+      c = mix(c, vec3(0.82, 0.48, 0.14), smoothstep(0.05, 0.30, t));
+      c = mix(c, vec3(0.40, 0.22, 0.60), smoothstep(0.30, 0.60, t));
+      c = mix(c, vec3(0.12, 0.40, 0.45), smoothstep(0.60, 0.95, t));
+      return c;
+    }
+
+    // rotate hues around the grey axis (Rodrigues) — slow spectrum drift
+    vec3 hueShift(vec3 c, float a){
+      vec3 k = vec3(0.57735);
+      float ca = cos(a), sa = sin(a);
+      return c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca);
+    }
+
+    // storm centres wander on the surface so they interact: each rides its own
+    // lat/lon wobble plus its own slow longitude drift, so pairs converge,
+    // pass and separate on quasi-periodic cycles instead of holding distance
+    vec3 stormCenter(float lat0, float lon0, float seed, float drift){
+      float lat = lat0 + 0.30 * sin(uTime * (0.020 + 0.008 * seed) + seed * 2.1);
+      float lon = lon0 + drift * uTime + 0.25 * sin(uTime * (0.016 + 0.006 * seed) + seed * 4.7);
+      return vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+    }
+
+    // wind the sample field around a storm centre -> spiral arms;
+    // spin adds a uniform angle so the wound pattern rotates rigidly:
+    // a spin angle that also falls off with distance would stretch the
+    // pattern past pixel resolution and alias into speckle at long times
+    vec3 vortexWarp(vec3 p, vec3 C, float R, float twist, float spin){
+      float ax = dot(p, C);
+      vec3 rel = p - C * ax;
+      float d = length(rel) / R;
+      float fall = exp(-d * d * 1.2);
+      float tw = twist * fall + spin * uTime;
+      float c = cos(tw), s = sin(tw);
+      return C * ax + rel * c + cross(C, rel) * s;
+    }
+
+    void main(){
+      vec3 po = normalize(vObj);
+
+      vec3 C0 = stormCenter(-0.22 + uJit0.x, 1.25 + uJit0.y, 1.0, 0.014);
+      vec3 C1 = stormCenter(0.25 + uJit1.x, -2.3 + uJit1.y, 2.3, -0.009);
+      vec3 C2 = stormCenter(-0.35 + uJit2.x, 2.9 + uJit2.y, 3.7, 0.025);
+
+      // slow diffusion: spirals unwind and bands relax into noisy turbulence
+      float calm = 0.8 * (1.0 - exp(-uTime / 240.0));
+
+      // spiral vortex warp: wind the field around each storm centre
+      vec3 p = vortexWarp(po, C0, 0.55, 2.6 * (1.0 - 0.65 * calm), 0.10);
+      p = vortexWarp(p, C1, 0.30, 2.2 * (1.0 - 0.65 * calm), -0.16);
+      p = vortexWarp(p, C2, 0.26, -2.4 * (1.0 - 0.65 * calm), 0.22);
+      float lat = p.y;
+
+      // differential shear as a uniform turn plus bounded lat-waves: an angle
+      // growing with uTime while varying with lat would shear bands past pixel
+      // resolution and alias into speckle at long times
+      float ang = uTime * 0.06
+                + 0.45 * sin(lat * 4.0 + uTime * 0.13)
+                + 0.28 * sin(lat * 8.5 - uTime * 0.09 + 1.7);
+      float ca = cos(ang), sa = sin(ang);
+      vec3 q = vec3(ca * p.x + sa * p.z, p.y, -sa * p.x + ca * p.z);
+
+      // band-stretched sampling: features thin in y become horizontal bands
+      vec3 sp = vec3(q.x * 2.2, q.y * 7.0, q.z * 2.2);
+
+      // alternating latitude bands with wavy edges, plus turbulent detail
+      vec3 warp = vec3(fbm(sp + 1.3), fbm(sp + 4.7), fbm(sp + 8.1));
+      float turb = fbm(sp * 1.5 + warp * 0.5);
+      float band = sin(lat * 9.5 + 1.6 * fbm(vec3(q.x * 1.2, q.y * 3.0, q.z * 1.2)));
+      float v = 0.6 * band + 0.5 * turb;
+
+      // diffusion: band edges blur into fine noise that rises as calm grows
+      float diffNoise = fbm(sp * 2.3 + warp * 0.9 + vec3(0.0, uTime * 0.04, 0.0));
+      v = mix(v, 0.35 * band + 0.75 * turb + 0.55 * diffNoise, calm);
+
+      // spiral arms winding into the great eye
+      vec3 relA = po - C0 * dot(po, C0);
+      float dA = length(relA) / 0.55;
+      float fallA = exp(-dA * dA * 1.2);
+      vec3 tA = normalize(cross(C0, vec3(0.0, 1.0, 0.0)) + vec3(0.0001, 0.0002, 0.0001));
+      vec3 bA = cross(C0, tA);
+      float angA = atan(dot(relA, bA), dot(relA, tA));
+      // heart fade: the angular term oscillates infinitely fast as dA->0 while
+      // fallA peaks there, which pinwheels into a sharp starburst point
+      float heartFade = smoothstep(0.0, 0.25, dA);
+      v += sin(angA * 2.0 + dA * 9.0 + uTime * 0.2) * fallA * 0.30 * (1.0 - 0.75 * calm) * heartFade;
+
+      vec3 col = palette(v);
+      col += 0.06 * vec3(sin(v * 6.0), sin(v * 6.0 + 2.09), sin(v * 6.0 + 4.19));
+      col = hueShift(col, uDrift * 0.02);
+
+      vec3 N = normalize(vN);
+      vec3 L = normalize(uLightDir);
+      float diff = clamp(dot(N, L), 0.0, 1.0);
+      vec3 V = normalize(cameraPosition - vWorld);
+      float ndv = clamp(dot(N, V), 0.0, 1.0);
+      vec3 lit = col * (0.05 + 1.20 * diff) * (0.45 + 0.55 * pow(ndv, 0.6));
+      lit += col * 0.035;
+      gl_FragColor = vec4(lit, 1.0);
+    }`
+});
+const planet = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 96), planetMat);
+scene.add(planet);
+
+// slightly random starting conditions for a bit of variety per load
+const T0 = Math.random() * 90;
+const H0 = Math.random() * 150;
+{
+  // jitter each storm's home position slightly so geography differs per load
+  const jitter = (u) => u.value.set(
+    (Math.random() - 0.5) * 0.30, (Math.random() - 0.5) * 0.40, 0);
+  jitter(planetMat.uniforms.uJit0);
+  jitter(planetMat.uniforms.uJit1);
+  jitter(planetMat.uniforms.uJit2);
+
+  const a = Math.random() * Math.PI * 2;
+  planetMat.uniforms.uLightDir.value
+    .set(0.8 * Math.cos(a) + 0.3 * Math.sin(a), 0.25,
+         -0.8 * Math.sin(a) + 0.3 * Math.cos(a)).normalize();
+  // keep the camera within ~45 deg of the light so a load never opens on the night side
+  const L = planetMat.uniforms.uLightDir.value;
+  const b = Math.atan2(L.x, L.z) + (Math.random() - 0.5) * 1.6;
+  camera.position.set(Math.sin(b) * 3.1, 0.9, Math.cos(b) * 3.1);
+}
+
+// ---------------------------------------------------------------- loop
+const clock = new THREE.Clock();
+const camObjV = new THREE.Vector3();
+const _qInv = new THREE.Quaternion();
+let rotT = T0, pausedRot = false, pausedCam = false;
+const timeSlider = document.getElementById('timeSlider');
+const timeLbl = document.getElementById('timeLbl');
+function applySpeed(){
+  timeLbl.textContent = parseFloat(timeSlider.value).toFixed(2) + '×';
+}
+timeSlider.addEventListener('input', applySpeed);
+applySpeed();
+const rotBtn = document.getElementById('rotBtn');
+rotBtn.onclick = () => {
+  pausedRot = !pausedRot;
+  rotBtn.classList.toggle('on', pausedRot);
+  rotBtn.textContent = pausedRot ? 'Resume rotation' : 'Pause rotation';
+};
+const camBtn = document.getElementById('camBtn');
+camBtn.onclick = () => {
+  pausedCam = !pausedCam;
+  camBtn.classList.toggle('on', pausedCam);
+  camBtn.textContent = pausedCam ? 'Resume camera' : 'Pause camera';
+  controls.autoRotate = !pausedCam;
+};
+let booted = false;
+setTimeout(() => { if (!booted) document.title = 'GAS GIANT: NOT BOOTED (CDN blocked?)'; }, 15000);
+
+function animate() {
+  requestAnimationFrame(animate);
+  // slider sets global speed: wind, spin, shear, calm, drift and planet spin together
+  const dt = Math.min(clock.getDelta(), 0.1) * parseFloat(timeSlider.value);
+  if (!pausedRot) rotT += dt;
+  planetMat.uniforms.uTime.value = rotT;
+  planetMat.uniforms.uDrift.value = rotT + H0;
+  planet.rotation.y = rotT * 0.01;
+  controls.autoRotateSpeed = 0.6 * parseFloat(timeSlider.value);
+  camObjV.copy(camera.position).normalize().applyQuaternion(_qInv.copy(planet.quaternion).invert());
+  planetMat.uniforms.uCamObj.value.copy(camObjV);
+  controls.update();
+  renderer.render(scene, camera);
+  if (!booted) {
+    booted = true;
+    window.__booted = true;
+    document.title = 'GAS GIANT OK';
+    document.body.setAttribute('data-booted', '1');
+  }
+}
+animate();
+</script>
+</body>
+</html>
